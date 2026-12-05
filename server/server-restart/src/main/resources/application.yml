@@ -1,0 +1,54 @@
+server:
+  port: 8082
+  address: 127.0.0.1
+
+spring:
+  application:
+    name: server-restart
+  datasource:
+    # 重启计划独立业务库 reboot_core（仅部署机 127.0.0.1:3306 可达）
+    url: "jdbc:mysql://127.0.0.1:3306/reboot_core?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false"
+    username: reboot_app
+    password: ${REBOOT_DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 10000
+  sql:
+    init:
+      # 表结构由 sql/restart/V1__schema.sql 在部署阶段以 root 执行，应用账号无 DDL 权限
+      mode: never
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # 与 SSO 同机部署，直接走回环地址取 JWKS，避免公网域名依赖
+          jwk-set-uri: http://127.0.0.1:9000/oauth2/jwks
+
+restart:
+  task:
+    # 每个模块的任务分批容量：批次号 = 模块内已有任务数 / batch-size + 1
+    batch-size: 10
+  rbac:
+    # false=影子模式（只记录缺失权限，不拦截）；true=强制校验
+    enforce: ${RESTART_RBAC_ENFORCE:false}
+  sso:
+    datasource:
+      url: ${SSO_READER_DB_URL:jdbc:mysql://127.0.0.1:3306/sso_core?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+      username: ${SSO_READER_DB_USERNAME:reboot_sso_reader}
+      password: ${SSO_READER_DB_PASSWORD:}
+    admin:
+      base-url: ${SSO_ADMIN_BASE_URL:http://127.0.0.1:9000}
+      internal-token: ${SSO_ADMIN_INTERNAL_TOKEN:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    root: INFO
+    org.springframework.security: INFO

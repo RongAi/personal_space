@@ -1,0 +1,25 @@
+[Unit]
+Description=Personal Space 大模型服务 (server-llm)
+Documentation=file:/data/personal/deploy/llm/nginx-llm.conf
+After=network.target ps-mysql.service
+Wants=ps-mysql.service
+
+[Service]
+Type=simple
+User=psapp
+Group=psapp
+WorkingDirectory=/data/personal/app/llm
+# 需在 llm.env 中提供：
+#   LLM_DB_PASSWORD        llm_app 数据库口令
+#   LLM_SECRET_KEY_B64     32 字节主密钥的 Base64（缺失时生成临时密钥，重启后存量 Key 无法解密）
+#   SSO_READER_DB_PASSWORD SSO 只读账号口令
+EnvironmentFile=/data/personal/.secrets/llm.env
+ExecStart=/data/personal/jdk17/jdk-17.0.21+9/bin/java -Xms256m -Xmx512m -jar /data/personal/app/llm/llm.jar
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

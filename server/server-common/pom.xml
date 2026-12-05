@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.personalspace</groupId>
+        <artifactId>server</artifactId>
+        <version>0.1.0</version>
+    </parent>
+
+    <artifactId>server-common</artifactId>
+    <name>server-common</name>
+    <description>共享库（无启动类）：统一响应体 / 异常 / 全局异常处理 / 租户上下文，供 server-core 复用。</description>
+
+    <dependencies>
+        <!-- 提供 @RestControllerAdvice / HttpServletRequest 等 Web 抽象 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <!-- 仅在编译期需要（MethodArgumentNotValid 等校验异常），不传递给下游打包 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+</project>

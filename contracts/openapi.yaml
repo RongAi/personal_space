@@ -1,0 +1,1128 @@
+openapi: 3.1.0
+info:
+  title: Personal Space · 智能体应用基础工程 API 契约
+  version: 0.1.0-m0
+  summary: M0 冻结的行为级契约（端点 + 错误码 + Token 声明 + 状态转换 + SLO 广播格式）
+  description: |
+    本文件是前后端交互与服务间调用的**唯一契约源（SSOT）**，对应基线 §13.3 正式端点契约。
+    变更必须先改本文件，再同步 Apifox，再改实现；CI 设契约漂移硬门禁。
+    数值（TTL、阈值、容量）均为【待确认】假设前提，冻结后转基线。
+  contact:
+    name: Personal Space 工程组
+  license:
+    name: Proprietary
+servers:
+  - url: https://api.example.com
+    description: 生产（经 API 网关 SCG，B1 同站主选）
+    variables: {}
+  - url: https://staging-api.example.com
+    description: 预发
+  - url: http://localhost:8080
+    description: 本地开发（网关）
+tags:
+  - name: OIDC
+    description: OIDC / OAuth2 协议端点（认证中心 sso-auth-server）
+  - name: SSO 表单
+    description: 认证中心服务端渲染注册表单（CSRF 隐藏字段，不使用 Bearer Token）
+  - name: Portal 内容
+    description: Restart Portal 已发布内容与当前用户自有内容
+  - name: Admin 内容
+    description: Restart 管理台账号目录、内容维护与审核工作流（tenant_admin）
+  - name: 账户与租户
+    description: 账号、租户、成员、客户端注册
+  - name: 管理运维
+    description: 密钥轮换等 R3 管理端点（INTERNAL 网络面）
+  - name: 业务
+    description: 业务资源服务器端点
+  - name: AI 预留
+    description: 本期仅占位，不实现不联调（零模型调用）
+  - name: 运维内省
+    description: Actuator / internal，网关拒绝公网，不进 M0 业务契约
+paths:
+  # ================= OIDC =================
+  /.well-known/openid-configuration:
+    get:
+      tags: [OIDC]
+      summary: OIDC Provider 元数据发现
+      operationId: getOidcConfiguration
+      responses:
+        '200':
+          description: OIDC 发现文档
+  /.well-known/jwks.json:
+    get:
+      tags: [OIDC]
+      summary: JWKS 公钥集合（网关/资源服务器本地验签用，无远程调用）
+      operationId: getJwks
+      responses:
+        '200':
+          description: JWKS
+  /oauth2/authorize:
+    get:
+      tags: [OIDC]
+      summary: 授权端点（授权码 + PKCE S256）
+      description: |
+        强制 PKCE S256，禁用 implicit / ROPC；authorization code 一次性、短 TTL【待确认】，
+        绑定 client_id / redirect_uri / tid / code_challenge / sid。
+        redirect_uri 精确白名单匹配，禁止通配与开放重定向。
+      operationId: authorize
+      parameters:
+        - $ref: '#/components/parameters/ResponseType'
+        - $ref: '#/components/parameters/ClientId'
+        - $ref: '#/components/parameters/RedirectUri'
+        - $ref: '#/components/parameters/Scope'
+        - $ref: '#/components/parameters/State'
+        - name: code_challenge
+          in: query
+          required: true
+          schema: { type: string }
+        - name: code_challenge_method
+          in: query
+          required: true
+          schema: { type: string, enum: [S256] }
+        - name: nonce
+          in: query
+          schema: { type: string }
+      responses:
+        '302': { description: 跳转回 redirect_uri，携带 code 与 state }
+        '400': { $ref: '#/components/responses/OAuth2Error' }
+  /oauth2/token:
+    post:
+      tags: [OIDC]
+      summary: 令牌端点（换发 AT/RT/ID Token；RT 轮换 + 重放检测）
+      description: |
+        支持 authorization_code 与 refresh_token。RT 每次使用必轮换；旧 RT 复用判定泄漏/重放，
+        吊销整个 RT 家族并产生 risk_reuse_detected 安全事件。B1 下 RT 走 HttpOnly Cookie。
+      operationId: token
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [authorization_code, refresh_token] }
+                code: { type: string }
+                redirect_uri: { type: string }
+                code_verifier: { type: string }
+                refresh_token: { type: string }
+                client_id: { type: string }
+      responses:
+        '200':
+          description: 令牌响应
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '400': { $ref: '#/components/responses/OAuth2Error' }
+        '401': { $ref: '#/components/responses/OAuth2Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /oauth2/revoke:
+    post:
+      tags: [OIDC]
+      summary: 吊销令牌
+      operationId: revoke
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+                token_type_hint: { type: string, enum: [access_token, refresh_token] }
+      responses:
+        '200': { description: 已吊销 }
+  /oauth2/introspect:
+    post:
+      tags: [OIDC]
+      summary: 令牌内省（默认不启用，仅 INTERNAL + mTLS）
+      operationId: introspect
+      x-internal-only: true
+      responses:
+        '200': { description: 内省结果 }
+  /userinfo:
+    get:
+      tags: [OIDC]
+      summary: 用户信息端点
+      operationId: userinfo
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: 用户信息 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /connect/logout:
+    get:
+      tags: [OIDC]
+      summary: RP-Initiated 登出（全局登出四要件）
+      description: 四要件：SSO 会话销毁 / 按 sid 批量吊销 RT 家族 / AT 短期 jti 黑名单 / 向已登记 RP 广播 Back-Channel Logout。
+      operationId: logout
+      parameters:
+        - name: id_token_hint
+          in: query
+          schema: { type: string }
+        - name: post_logout_redirect_uri
+          in: query
+          schema: { type: string }
+        - name: state
+          in: query
+          schema: { type: string }
+      responses:
+        '302': { description: 跳转 post_logout_redirect_uri（精确白名单） }
+  /connect/backchannel-logout:
+    post:
+      tags: [OIDC]
+      summary: Back-Channel Logout 接收端（RP 侧）
+      description: 接收认证中心广播的 logout_token（含 sid/sub），维护本地短期登出集合（TTL=AT 剩余寿命）。
+      operationId: backchannelLogout
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [logout_token]
+              properties: { logout_token: { type: string } }
+      responses:
+        '200': { description: 已接收 }
+  /api/v1/auth/session:
+    get:
+      tags: [账户与租户]
+      summary: 当前 SSO 会话信息
+      operationId: getSession
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 会话信息
+          content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/auth/logout:
+    post:
+      tags: [账户与租户]
+      summary: 业务侧登出发起（触发全局登出）
+      operationId: authLogout
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: 已发起 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ================= 账户与租户 =================
+  /api/v1/accounts/register:
+    post:
+      tags: [账户与租户]
+      summary: 注册（本期 Won't，Q-04 待确认）
+      operationId: register
+      x-status: wont
+      description: 本期按不实现推进；若 Q-04 改判开放公网自助注册租户，再走 M0 契约冻结。
+      responses:
+        '404': { description: 本期未实现 }
+  /api/v1/accounts/password/forgot:
+    post:
+      tags: [账户与租户]
+      summary: 发起找回（统一响应防账号枚举）
+      operationId: forgotPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login_id]
+              properties: { login_id: { type: string } }
+      responses:
+        '202': { description: 已受理（无论账号是否存在，统一响应） }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/accounts/password/reset:
+    post:
+      tags: [账户与租户]
+      summary: 重置密码（一次性凭证）
+      operationId: resetPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties: { token: { type: string }, new_password: { type: string } }
+      responses:
+        '204': { description: 已重置 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/tenants:
+    get:
+      tags: [账户与租户]
+      summary: 当前用户可见租户列表
+      operationId: listTenants
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 租户列表
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Tenant' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [账户与租户]
+      summary: 创建租户（R3 平台运营）
+      operationId: createTenant
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TenantCreate' } } }
+      responses:
+        '201': { description: 已创建 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/tenants/{tid}/members:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [账户与租户]
+      summary: 租户成员列表（强制带 tid，跨租户返回 404）
+      operationId: listMembers
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: 成员列表 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [账户与租户]
+      summary: 添加成员（tenant_admin）
+      operationId: addMember
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: 已添加 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/tenants/{tid}/members/{memberId}:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }, { $ref: '#/components/parameters/MemberId' }]
+    delete:
+      tags: [账户与租户]
+      summary: 移除成员（软删 + deleted_token 释放唯一键）
+      operationId: removeMember
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: 已移除 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/tenants/{tid}/switch:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    post:
+      tags: [账户与租户]
+      summary: 切换租户（重新授权换发新 Token，不原地改声明）
+      description: 需重新鉴权/风控，禁止静默跨租户；产生 tenant_switch L1 审计。
+      operationId: switchTenant
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: 换发新 Token }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/tenants/{tid}/audit-events:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [账户与租户]
+      summary: 本租户审计事件查询（R2 仅含本租户）
+      operationId: listAuditEvents
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: trace_id
+          in: query
+          schema: { type: string }
+        - name: action
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: 审计事件 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/clients:
+    get:
+      tags: [账户与租户]
+      summary: 接入应用列表（按租户维度登记）
+      operationId: listClients
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: 客户端列表 } }
+    post:
+      tags: [账户与租户]
+      summary: 注册接入应用（精确白名单 / scope 最小化）
+      operationId: createClient
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: 已注册 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ================= 管理运维 =================
+  /api/v1/admin/keys/rotate:
+    post:
+      tags: [管理运维]
+      summary: 密钥轮换（US-36，原因码区分常规/紧急）
+      description: |
+        INTERNAL 网络面 + R3 + 二次确认。
+        ROUTINE：新旧 kid 并存 → 切签发 → 旧公钥保留至旧 AT 最长寿命+缓冲后下线，在线会话不中断。
+        EMERGENCY：立即下线旧公钥 + jti 黑名单 + 吊销 RT 家族 + 强制重认证 + 高优告警，允许会话中断。
+      operationId: rotateKeys
+      x-internal-only: true
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason_code]
+              properties:
+                reason_code: { type: string, enum: [ROUTINE, EMERGENCY] }
+      responses:
+        '200': { description: 轮换完成，产生 key_rotate L1 审计 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ================= 业务 =================
+  /api/v1/me:
+    get:
+      tags: [业务]
+      summary: 当前用户信息（按 tid+sub 实时查角色，AT 不放角色）
+      operationId: getMe
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 当前用户
+          content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ================= SSO 注册表单 =================
+  /register:
+    get:
+      tags: [SSO 表单]
+      summary: 获取注册页面
+      description: 返回服务端渲染表单；页面必须包含名为 _csrf 的隐藏字段，POST 原值回传。
+      operationId: getRegisterForm
+      security: []
+      responses:
+        '200':
+          description: 注册页面
+          content:
+            text/html:
+              schema: { type: string }
+    post:
+      tags: [SSO 表单]
+      summary: 提交注册表单
+      description: 注册成功后在 t_personal 建立 member 成员关系；密码仅提交给 SSO，不进入业务 API 或日志。
+      operationId: submitRegisterForm
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [loginId, displayName, password, confirmPassword, _csrf]
+              additionalProperties: false
+              properties:
+                loginId: { type: string, minLength: 3, maxLength: 32, pattern: '^[A-Za-z][A-Za-z0-9._-]{2,31}$' }
+                displayName: { type: string, minLength: 1, maxLength: 32 }
+                password: { type: string, format: password, minLength: 8, maxLength: 64, writeOnly: true }
+                confirmPassword: { type: string, format: password, minLength: 8, maxLength: 64, writeOnly: true }
+                _csrf: { type: string, minLength: 1, writeOnly: true, description: GET 页面隐藏字段中的 CSRF Token }
+      responses:
+        '303':
+          description: 注册成功，跳转登录页
+          headers:
+            Location:
+              required: true
+              schema: { type: string, example: '/login?registered' }
+        '200':
+          description: 字段校验失败、两次密码不一致或 loginId 已存在，返回保留填写值的表单
+          content: { text/html: { schema: { type: string } } }
+        '403':
+          description: CSRF Token 缺失、无效或过期
+          content: { text/html: { schema: { type: string } } }
+        '429':
+          description: 注册请求过于频繁，返回注册表单
+          content: { text/html: { schema: { type: string } } }
+
+  # ================= Restart · Portal =================
+  /api/restart/me:
+    get:
+      tags: [Portal 内容]
+      summary: 当前 Portal 用户与租户角色
+      description: 当前 JWT sub 锁定为 login_id，角色按 t_personal+sub 实时读取；非成员返回空角色且 admin=false。
+      operationId: getRestartMe
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 当前用户
+          content: { application/json: { schema: { $ref: '#/components/schemas/RestartMe' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/restart/contents:
+    get:
+      tags: [Portal 内容]
+      summary: 查询已发布内容
+      description: 仅返回未软删的 PUBLISHED 内容；需有效 Bearer Token，status 仅允许 PUBLISHED。
+      operationId: listPublishedContents
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/ContentTypeFilter'
+        - name: status
+          in: query
+          schema: { type: string, enum: [PUBLISHED], default: PUBLISHED }
+        - $ref: '#/components/parameters/ContentQuery'
+      responses:
+        '200':
+          description: 已发布内容分页
+          content: { application/json: { schema: { $ref: '#/components/schemas/ContentPage' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/restart/my/contents:
+    get:
+      tags: [Portal 内容]
+      summary: 查询当前用户自己的内容
+      description: 所有者固定取已验签 JWT.sub，忽略客户端传入的 owner；q 匹配 title/summary/body。
+      operationId: listMyContents
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/ContentTypeFilter'
+        - $ref: '#/components/parameters/ContentStatusFilter'
+        - $ref: '#/components/parameters/ContentQuery'
+      responses:
+        '200':
+          description: 自有内容分页
+          content: { application/json: { schema: { $ref: '#/components/schemas/ContentPage' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Portal 内容]
+      summary: 创建当前用户的草稿
+      description: 服务端从 JWT 写入 owner_subject/owner_username，初始 status=DRAFT、version=1。
+      operationId: createMyContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentInput' } } }
+      responses:
+        '201':
+          description: 草稿已创建
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/restart/my/contents/{id}:
+    parameters: [{ $ref: '#/components/parameters/ContentId' }]
+    get:
+      tags: [Portal 内容]
+      summary: 读取当前用户的单条内容
+      operationId: getMyContent
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 内容详情
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Portal 内容]
+      summary: 更新当前用户的内容
+      description: 仅 DRAFT/REJECTED 可编辑；version 必须等于当前版本，成功后版本加一并记录事件。
+      operationId: updateMyContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentUpdate' } } }
+      responses:
+        '200':
+          description: 更新成功，返回最新 version
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Portal 内容]
+      summary: 软删当前用户的内容
+      description: 仅 DRAFT/REJECTED 可删除；version 防止并发覆盖，事件仍保留。
+      operationId: deleteMyContent
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ContentVersion' }]
+      responses:
+        '204': { description: 已软删 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/restart/my/contents/{id}/submit:
+    parameters: [{ $ref: '#/components/parameters/ContentId' }]
+    post:
+      tags: [Portal 内容]
+      summary: 提交内容审核
+      description: 仅所有者可将 DRAFT/REJECTED 转为 PENDING；清除旧 reject_reason 并追加事件。
+      operationId: submitMyContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentActionInput' } } }
+      responses:
+        '200':
+          description: 已提交，返回最新内容
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/restart/my/contents/{id}/withdraw:
+    parameters: [{ $ref: '#/components/parameters/ContentId' }]
+    post:
+      tags: [Portal 内容]
+      summary: 撤回待审内容
+      description: 仅所有者可将 PENDING 转为 DRAFT；version 校验成功后追加事件。
+      operationId: withdrawMyContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentActionInput' } } }
+      responses:
+        '200':
+          description: 已撤回，返回最新内容
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  # ================= Restart · Admin =================
+  /api/restart/admin/overview:
+    get:
+      tags: [Admin 内容]
+      summary: 管理台账号与内容概览
+      operationId: getRestartAdminOverview
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 当前租户实时统计
+          content: { application/json: { schema: { $ref: '#/components/schemas/Overview' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/restart/admin/users:
+    get:
+      tags: [Admin 内容]
+      summary: 当前租户用户目录
+      description: 仅 tenant_admin 可查；不返回密码、凭据哈希或未脱敏 PII。
+      operationId: listRestartAdminUsers
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/ContentQuery'
+      responses:
+        '200':
+          description: 用户目录分页
+          content: { application/json: { schema: { $ref: '#/components/schemas/UserDirectoryPage' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/restart/admin/contents:
+    get:
+      tags: [Admin 内容]
+      summary: 查询当前租户全部内容
+      description: 仅 tenant_admin 可查；q 匹配 title/summary/body；普通用户未提交的私有 DRAFT 对管理员不可见。
+      operationId: listRestartAdminContents
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/ContentTypeFilter'
+        - $ref: '#/components/parameters/ContentStatusFilter'
+        - $ref: '#/components/parameters/ContentQuery'
+      responses:
+        '200':
+          description: 内容分页
+          content: { application/json: { schema: { $ref: '#/components/schemas/ContentPage' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin 内容]
+      summary: 管理员创建草稿
+      description: owner 取当前管理员 JWT；初始 status=DRAFT、version=1。
+      operationId: createRestartAdminContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentInput' } } }
+      responses:
+        '201':
+          description: 草稿已创建
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/restart/admin/contents/{id}:
+    parameters: [{ $ref: '#/components/parameters/ContentId' }]
+    get:
+      tags: [Admin 内容]
+      summary: 管理员读取内容详情
+      operationId: getRestartAdminContent
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 内容详情
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Admin 内容]
+      summary: 管理员更新内容
+      description: 仅 tenant_admin 可更新；version 必须匹配，成功后版本加一并记录事件。
+      operationId: updateRestartAdminContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentUpdate' } } }
+      responses:
+        '200':
+          description: 更新成功，返回最新 version
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Admin 内容]
+      summary: 管理员软删内容
+      description: version 防止并发覆盖；软删后事件仍可查询。
+      operationId: deleteRestartAdminContent
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/ContentVersion' }]
+      responses:
+        '204': { description: 已软删 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/restart/admin/contents/{id}/approve:
+    parameters: [{ $ref: '#/components/parameters/ContentId' }]
+    post:
+      tags: [Admin 内容]
+      summary: 审核通过并发布
+      description: 仅 tenant_admin；PENDING→PUBLISHED，写 reviewer/reviewed_at/published_at，version 加一并追加事件。
+      operationId: approveRestartContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentActionInput' } } }
+      responses:
+        '200':
+          description: 审核通过，返回最新内容
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/restart/admin/contents/{id}/reject:
+    parameters: [{ $ref: '#/components/parameters/ContentId' }]
+    post:
+      tags: [Admin 内容]
+      summary: 驳回待审内容
+      description: 仅 tenant_admin；PENDING→REJECTED，reject_reason 必填，version 加一并追加事件。
+      operationId: rejectRestartContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentRejectInput' } } }
+      responses:
+        '200':
+          description: 已驳回，返回最新内容
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/restart/admin/contents/{id}/publish:
+    parameters: [{ $ref: '#/components/parameters/ContentId' }]
+    post:
+      tags: [Admin 内容]
+      summary: 管理员直接发布内容
+      description: 仅 tenant_admin；允许 DRAFT/REJECTED/ARCHIVED→PUBLISHED，待审内容应使用 approve，version 加一并追加事件。
+      operationId: publishRestartContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentActionInput' } } }
+      responses:
+        '200':
+          description: 已发布，返回最新内容
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/restart/admin/contents/{id}/archive:
+    parameters: [{ $ref: '#/components/parameters/ContentId' }]
+    post:
+      tags: [Admin 内容]
+      summary: 归档已发布内容
+      description: 仅 tenant_admin；PUBLISHED→ARCHIVED，version 加一并追加事件。
+      operationId: archiveRestartContent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContentActionInput' } } }
+      responses:
+        '200':
+          description: 已归档，返回最新内容
+          content: { application/json: { schema: { $ref: '#/components/schemas/Content' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/restart/admin/contents/{id}/events:
+    parameters: [{ $ref: '#/components/parameters/ContentId' }]
+    get:
+      tags: [Admin 内容]
+      summary: 查询内容追加型事件
+      description: 按 createdAt、id 升序返回当前可管理内容的全部事件；软删后保留事件记录。
+      operationId: listRestartContentEvents
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 内容事件列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ContentEvent' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ================= AI 预留（本期零实现） =================
+  /api/v1/ai/invoke:
+    post:
+      tags: [AI 预留]
+      summary: 智能体调用（预留占位，本期不实现不联调）
+      operationId: aiInvoke
+      x-status: reserved
+      security: [{ bearerAuth: [] }]
+      responses:
+        '404': { description: 本期预留未实现 }
+  /api/v1/ai/quota:
+    get:
+      tags: [AI 预留]
+      summary: 租户配额查询（预留占位）
+      operationId: aiQuota
+      x-status: reserved
+      security: [{ bearerAuth: [] }]
+      responses:
+        '404': { description: 本期预留未实现 }
+
+components:
+  parameters:
+    ResponseType:
+      name: response_type
+      in: query
+      required: true
+      schema: { type: string, enum: [code] }
+    ClientId:
+      name: client_id
+      in: query
+      required: true
+      schema: { type: string }
+    RedirectUri:
+      name: redirect_uri
+      in: query
+      required: true
+      schema: { type: string }
+    Scope:
+      name: scope
+      in: query
+      required: true
+      schema: { type: string }
+    State:
+      name: state
+      in: query
+      required: true
+      schema: { type: string }
+    TenantId:
+      name: tid
+      in: path
+      required: true
+      schema: { type: string }
+      description: 租户 ID（tid≡tenant_id）；必须与已验签 Token.tid 一致，伪造/越权返回 404
+    MemberId:
+      name: memberId
+      in: path
+      required: true
+      schema: { type: string }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, format: int32, minimum: 1, default: 1 }
+      description: 页码，从 1 开始
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, format: int32, minimum: 1, maximum: 100, default: 20 }
+      description: 每页条数，最大 100
+    ContentTypeFilter:
+      name: type
+      in: query
+      schema: { $ref: '#/components/schemas/ContentType' }
+    ContentStatusFilter:
+      name: status
+      in: query
+      schema: { $ref: '#/components/schemas/ContentStatus' }
+    ContentQuery:
+      name: q
+      in: query
+      schema: { type: string, maxLength: 100 }
+      description: 搜索关键字；匹配范围见各端点说明
+    ContentId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+    ContentVersion:
+      name: version
+      in: query
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+      description: 当前内容版本；不匹配返回 409 VERSION_CONFLICT
+  schemas:
+    Error:
+      type: object
+      required: [code, message, trace_id]
+      properties:
+        code: { type: string, example: TENANT_NOT_FOUND }
+        message: { type: string }
+        trace_id: { type: string }
+        details: { type: object, additionalProperties: true }
+    ApiResponse:
+      type: object
+      properties:
+        code: { type: integer }
+        message: { type: string }
+        trace_id: { type: string }
+        data: {}
+    TokenResponse:
+      type: object
+      properties:
+        access_token: { type: string, description: JWT RS256/ES256，仅存浏览器内存 }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, example: 900, description: AT 15min【待确认】 }
+        refresh_token: { type: string, description: opaque 不透明串；B1 下由 HttpOnly Cookie 承载 }
+        id_token: { type: string }
+        scope: { type: string }
+    Tenant:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        tenant_name: { type: string }
+        status: { type: string, enum: [active, suspended, archived] }
+    TenantCreate:
+      type: object
+      required: [tenant_name]
+      properties:
+        tenant_name: { type: string }
+    Me:
+      type: object
+      properties:
+        sub: { type: string, description: 租户内不透明 ID }
+        tid: { type: string }
+        username: { type: string }
+        role_code: { type: string }
+        display_name_masked: { type: string }
+    RestartMe:
+      type: object
+      required: [subject, username, admin]
+      properties:
+        subject: { type: string, description: 当前 JWT.sub，等于 loginId }
+        username: { type: string }
+        displayName: { type: [string, 'null'] }
+        roleCode: { type: [string, 'null'], enum: [member, tenant_admin, null] }
+        admin: { type: boolean, description: 是否为 t_personal 的 active tenant_admin }
+    Session:
+      type: object
+      properties:
+        sid: { type: string }
+        tid: { type: string }
+        sub: { type: string }
+        status: { type: string, enum: [active, destroyed, expired] }
+        last_active_at: { type: string, format: date-time }
+        absolute_expires_at: { type: string, format: date-time }
+    ContentType:
+      type: string
+      enum: [BOOK, JOURNAL, QUOTE, PLAN_TEMPLATE]
+    ContentStatus:
+      type: string
+      enum: [DRAFT, PENDING, REJECTED, PUBLISHED, ARCHIVED]
+    Content:
+      type: object
+      required: [id, type, title, status, ownerSubject, ownerUsername, version, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        type: { $ref: '#/components/schemas/ContentType' }
+        title: { type: string, maxLength: 120 }
+        summary: { type: [string, 'null'], maxLength: 500 }
+        body: { type: [string, 'null'], maxLength: 20000 }
+        extra:
+          type: [object, 'null']
+          additionalProperties: true
+        ownerSubject: { type: string, description: 创建者的 JWT.sub；当前等于 loginId }
+        ownerUsername: { type: string }
+        status: { $ref: '#/components/schemas/ContentStatus' }
+        rejectReason: { type: [string, 'null'], maxLength: 1000 }
+        reviewerSubject: { type: [string, 'null'] }
+        reviewedAt: { type: [string, 'null'], format: date-time }
+        publishedAt: { type: [string, 'null'], format: date-time }
+        version: { type: integer, format: int64, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ContentInput:
+      type: object
+      required: [type, title]
+      additionalProperties: false
+      properties:
+        type: { $ref: '#/components/schemas/ContentType' }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        summary: { type: [string, 'null'], maxLength: 500 }
+        body: { type: [string, 'null'], maxLength: 20000 }
+        extra:
+          type: [object, 'null']
+          additionalProperties: true
+    ContentUpdate:
+      allOf:
+        - $ref: '#/components/schemas/ContentInput'
+        - type: object
+          required: [version]
+          properties:
+            version: { type: integer, format: int64, minimum: 1, description: 当前版本；不匹配返回 409 }
+    ContentActionInput:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+    ContentRejectInput:
+      type: object
+      required: [version, reason]
+      additionalProperties: false
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    Page:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: {} }
+        page: { type: integer, format: int32, minimum: 1 }
+        size: { type: integer, format: int32, minimum: 1, maximum: 100 }
+        total: { type: integer, format: int64, minimum: 0 }
+    ContentPage:
+      allOf:
+        - $ref: '#/components/schemas/Page'
+        - type: object
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Content' }
+    Overview:
+      type: object
+      required: [totalUsers, activeUsers, adminUsers, memberUsers, pendingCount, publishedCount, contentCounts, todayEventCount]
+      properties:
+        totalUsers: { type: integer, format: int64, minimum: 0 }
+        activeUsers: { type: integer, format: int64, minimum: 0 }
+        adminUsers: { type: integer, format: int64, minimum: 0 }
+        memberUsers: { type: integer, format: int64, minimum: 0 }
+        pendingCount: { type: integer, format: int64, minimum: 0 }
+        publishedCount: { type: integer, format: int64, minimum: 0 }
+        contentCounts:
+          type: object
+          required: [BOOK, JOURNAL, QUOTE, PLAN_TEMPLATE]
+          properties:
+            BOOK: { type: integer, format: int64, minimum: 0 }
+            JOURNAL: { type: integer, format: int64, minimum: 0 }
+            QUOTE: { type: integer, format: int64, minimum: 0 }
+            PLAN_TEMPLATE: { type: integer, format: int64, minimum: 0 }
+        todayEventCount: { type: integer, format: int64, minimum: 0 }
+    UserDirectoryEntry:
+      type: object
+      required: [id, loginId, status, roleCode, joinedAt]
+      properties:
+        id: { type: integer, format: int64, minimum: 1, description: membership 主键 }
+        loginId: { type: string }
+        displayName: { type: [string, 'null'] }
+        roleCode: { type: string, enum: [member, tenant_admin] }
+        status: { type: string, enum: [active, locked, disabled, anonymized] }
+        joinedAt: { type: string, format: date-time }
+    UserDirectoryPage:
+      allOf:
+        - $ref: '#/components/schemas/Page'
+        - type: object
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/UserDirectoryEntry' }
+    ContentEvent:
+      type: object
+      required: [id, contentId, eventType, actorSubject, createdAt]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        contentId: { type: integer, format: int64, minimum: 1 }
+        eventType:
+          type: string
+          enum: [CREATED, UPDATED, SUBMITTED, WITHDRAWN, APPROVED, REJECTED, PUBLISHED, ARCHIVED, DELETED]
+        actorSubject: { type: string }
+        fromStatus:
+          anyOf:
+            - $ref: '#/components/schemas/ContentStatus'
+            - type: 'null'
+        toStatus:
+          anyOf:
+            - $ref: '#/components/schemas/ContentStatus'
+            - type: 'null'
+        note: { type: [string, 'null'], maxLength: 1000 }
+        createdAt: { type: string, format: date-time }
+  responses:
+    Unauthorized:
+      description: 未认证 / AT 无效或过期
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: 本租户内 scope / 权限不足
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: 资源不存在或越权指向他租户（防存在性探测，跨租户统一 404 而非 403）
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    BadRequest:
+      description: 请求参数错误
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: version 不匹配（VERSION_CONFLICT）或当前状态不允许该操作（CONTENT_STATE_CONFLICT）；客户端刷新后重试
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    RateLimited:
+      description: 触发四级限流（账号/IP/租户/全局）
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    OAuth2Error:
+      description: OAuth2 / OIDC 标准错误
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+              error_description: { type: string }
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access Token（JWT RS256/ES256），网关/资源服务器本地 JWKS 验签
+    openIdConnect:
+      type: openIdConnect
+      openIdConnectUrl: https://sso.example.com/.well-known/openid-configuration
+security:
+  - {}

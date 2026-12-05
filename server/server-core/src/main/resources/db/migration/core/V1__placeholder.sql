@@ -1,0 +1,15 @@
+-- =====================================================================
+-- server-core Flyway 迁移占位脚本（V1）
+-- 路径：classpath:db/migration/core（主业务库 sso_core）
+--
+-- 说明（骨架约定，勿在此处重复真实 DDL）：
+--   1. 真实建表脚本统一由仓库根目录 sql/ 维护，并由根目录的 Flyway 迁移脚本管理；
+--      本骨架不复制 DDL，避免双份脚本漂移。
+--   2. 独立审计库 sso_audit 的迁移位于 classpath:db/migration/audit，
+--      需配置第二个 Flyway 实例指向 sso_audit 数据源（见 application.yml 注释）。
+--   3. 本文件仅保证 Flyway 启动时 migration 目录非空、checksum 可计算；
+--      全部为注释，无任何 DDL/DML 副作用。
+--   4. 方言：MySQL 8.0（utf8mb4 / InnoDB），要求 8.0.16+ 以强制 CHECK 约束。
+--
+-- 占位：SELECT 1;
+-- =====================================================================

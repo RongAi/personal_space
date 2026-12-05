@@ -1,0 +1,2 @@
+# 保留 templates 目录（本期走 SAS 自带默认登录页，无需自定义模板）
+# 后续自定义品牌登录页时在此放置 login.html 等 Thymeleaf 模板

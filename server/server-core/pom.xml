@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.personalspace</groupId>
+        <artifactId>server</artifactId>
+        <version>0.1.0</version>
+    </parent>
+
+    <artifactId>server-core</artifactId>
+    <name>server-core</name>
+    <description>Spring Boot 3 资源服务器 + 模块化单体：OAuth2 JWT 本地验签 / MyBatis-Plus 多租户隔离 / Flyway 迁移。端口 8081。</description>
+
+    <dependencies>
+        <!-- 内部共享库：统一响应体 / 异常 / 租户上下文 -->
+        <dependency>
+            <groupId>com.personalspace</groupId>
+            <artifactId>server-common</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <!-- Resource Server：JWT 本地验签（NimbusJwtDecoder，jwk-set-uri 指向 SSO） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+        </dependency>
+        <!-- MyBatis-Plus 3.5.7（TenantLineInnerInterceptor 多租户行级隔离），版本由父工程锁定 -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+        </dependency>
+        <!-- MySQL 8 驱动（仅运行期需要） -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <!-- Flyway 迁移：core + MySQL 方言 -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
+        </dependency>
+        <!-- Redis 7：jti 黑名单 / 限流 / 会话投影（骨架仅引入依赖，不实现） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

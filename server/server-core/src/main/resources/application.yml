@@ -1,0 +1,46 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: server-core
+  datasource:
+    # 主业务库 sso_core
+    url: "jdbc:mysql://localhost:3306/sso_core?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false"
+    username: root          # TODO: 生产用环境变量/配置中心覆盖，禁止硬编码
+    password: root          # TODO: 生产用环境变量/配置中心覆盖，禁止硬编码
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  flyway:
+    enabled: true
+    # 主业务库 sso_core 的迁移脚本
+    locations: classpath:db/migration/core
+    # TODO: 独立审计库 sso_audit 需配置第二个 Flyway 实例（第二数据源指向 sso_audit），
+    #       locations=classpath:db/migration/audit；骨架暂只启用单路径 core，audit 在注释中标注。
+    #       生产按架构卷 §5.4 拆为独立审计实例/集群，与业务库权限分离。
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # SSO JWKS 端点，NimbusJwtDecoder 本地验签（不回连认证中心做用户信息校验）
+          jwk-set-uri: http://localhost:9000/oauth2/jwks
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    cache-enabled: false
+  global-config:
+    db-config:
+      # 软删字段（数据模型 v1.1：deleted_at 软删）
+      logic-delete-field: deletedAt
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

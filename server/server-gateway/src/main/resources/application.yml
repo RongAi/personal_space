@@ -1,0 +1,42 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: server-gateway
+  cloud:
+    gateway:
+      # 全局 CORS：origin 必须用精确白名单（占位），严禁 "*"
+      #   - 带凭据时浏览器不允许 "*"；
+      #   - 精确匹配防止任意站点跨域调用（架构卷 §7.2 禁通配）。
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins:
+              - "http://localhost:5173"   # TODO: 替换为生产精确 origin 列表，禁止使用 "*"
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - DELETE
+              - OPTIONS
+            allowedHeaders: "*"
+            allowCredentials: true
+            maxAge: 3600
+      routes:
+        # 业务 API → server-core（8081）。生产启用服务发现后改为 uri: lb://server-core
+        - id: server-core
+          uri: http://localhost:8081
+          predicates:
+            - Path=/api/v1/**
+        # 认证中心相关端点 → sso（9000）
+        - id: sso
+          uri: http://localhost:9000
+          predicates:
+            - Path=/oauth2/**,/.well-known/**,/userinfo,/connect/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

@@ -1,0 +1,6 @@
+# 开发环境覆盖：issuer 指向本地，便于在 http://localhost:9000 上调试 OIDC 全链路
+spring:
+  security:
+    oauth2:
+      authorizationserver:
+        issuer: http://localhost:9000

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- 冻结选型：Spring Boot 3.3.6（parent 管理 boot 全家桶版本与插件版本） -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.3.6</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.personalspace</groupId>
+    <artifactId>server</artifactId>
+    <version>0.1.0</version>
+    <packaging>pom</packaging>
+    <name>server</name>
+    <description>Personal Space 后端核心多模块骨架（server-common / server-gateway / server-core），可独立编译。</description>
+
+    <modules>
+        <module>server-common</module>
+        <module>server-gateway</module>
+        <module>server-core</module>
+        <module>server-restart</module>
+        <module>server-llm</module>
+    </modules>
+
+    <properties>
+        <java.version>17</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <!-- 冻结：Spring Cloud 2023.0.3（提供 Spring Cloud Gateway 4.x） -->
+        <spring-cloud.version>2023.0.3</spring-cloud.version>
+        <!-- 冻结：MyBatis-Plus 3.5.7（TenantLineInnerInterceptor 多租户行级隔离） -->
+        <mybatis-plus.version>3.5.7</mybatis-plus.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Spring Cloud BOM（import scope，仅锁定版本，不引入传递依赖） -->
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- MyBatis-Plus Spring Boot 3 Starter 版本锁定（不在 Spring Boot BOM 内） -->
+            <dependency>
+                <groupId>com.baomidou</groupId>
+                <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+                <version>${mybatis-plus.version}</version>
+            </dependency>
+            <!-- 内部模块版本锁定，子模块引用时无需写 version -->
+            <dependency>
+                <groupId>com.personalspace</groupId>
+                <artifactId>server-common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <!-- 锁定 spring-boot-maven-plugin 版本（由 parent 提供），子模块引用时无需写 version -->
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+
+</project>

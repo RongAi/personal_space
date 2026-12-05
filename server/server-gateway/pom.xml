@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.personalspace</groupId>
+        <artifactId>server</artifactId>
+        <version>0.1.0</version>
+    </parent>
+
+    <artifactId>server-gateway</artifactId>
+    <name>server-gateway</name>
+    <description>Spring Cloud Gateway 4.x 网关（reactive）：路由 / TraceId 透传 / JWT 鉴权占位。端口 8080。</description>
+
+    <dependencies>
+        <!-- 注意：严禁引入 spring-boot-starter-web（Servlet），与 Gateway 的 WebFlux reactive 栈冲突 -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-gateway</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 打成可执行 fat jar -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

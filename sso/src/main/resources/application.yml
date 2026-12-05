@@ -1,0 +1,62 @@
+server:
+  port: 9000
+  address: 127.0.0.1
+
+spring:
+  application:
+    name: sso-auth-server
+
+  datasource:
+    url: ${SSO_DB_URL:jdbc:mysql://127.0.0.1:3306/sso_core?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${SSO_DB_USERNAME:sso_app}
+    password: ${MYSQL_SSO_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 10000
+  sql:
+    init:
+      mode: never
+
+  # OAuth2 授权服务器 / OIDC Provider 配置
+  security:
+    oauth2:
+      authorizationserver:
+        issuer: https://sso.example.com   # 生产 issuer 占位；开发环境由 application-dev.yml 覆盖
+
+  # Redis：会话 / RT 家族 / jti 黑名单 / 限流。骨架可连本地 redis，无则降级（Lettuce 懒加载，不阻塞启动）
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 2000ms
+
+  # 托管登录页模板（本期走 SAS 默认登录页，Thymeleaf 仅做依赖预留）
+  thymeleaf:
+    cache: false
+
+# 可观测端点
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
+# 首次迁移 admin 时临时开启；数据库已有完整凭据后必须关闭
+ps:
+  sso:
+    internal-admin:
+      token: ${SSO_ADMIN_INTERNAL_TOKEN:}
+    clients:
+      # true: 从 sso_core.oidc_client 读取接入应用；false: 使用 ps.sso.client.* 内存兜底
+      jdbc-enabled: ${PS_SSO_CLIENTS_JDBC_ENABLED:false}
+    bootstrap:
+      admin:
+        enabled: ${PS_SSO_ADMIN_BOOTSTRAP:false}
+        username: ${PS_SSO_ADMIN_USERNAME:admin}
+        password: ${PS_SSO_ADMIN_PASSWORD:}
+
+logging:
+  level:
+    org.springframework.security: INFO

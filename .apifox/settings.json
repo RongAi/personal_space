@@ -1,0 +1,4 @@
+{
+  "projectId": 9073875,
+  "_comment": "填入 Apifox 项目的数字 ID（0 为占位）。获取方式：Apifox 客户端打开项目后 URL 中的数字，或登录后运行 apifox project list。此文件仅含项目 ID，不含令牌，可入仓；令牌 APIFOX_ACCESS_TOKEN 走环境变量，严禁入库。"
+}

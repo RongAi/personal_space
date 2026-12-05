@@ -1,0 +1,66 @@
+server:
+  port: 8083
+  # 仅本机监听，由 Nginx 以 /api/llm/ 前缀反向代理对外暴露
+  address: 127.0.0.1
+  shutdown: graceful
+
+spring:
+  application:
+    name: server-llm
+  datasource:
+    url: "jdbc:mysql://127.0.0.1:3306/llm_core?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false"
+    username: llm_app
+    password: ${LLM_DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 1
+      connection-timeout: 10000
+  sql:
+    init:
+      # 表结构由 sql/llm/V1__schema.sql 在部署阶段以 root 执行，应用账号无 DDL 权限
+      mode: never
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # 与 SSO 同机部署，直接走回环地址取 JWKS
+          jwk-set-uri: http://127.0.0.1:9000/oauth2/jwks
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+llm:
+  crypto:
+    # 32 字节随机密钥的 Base64；未配置时生成临时密钥（重启后已保存 Key 将无法解密）
+    key: ${LLM_SECRET_KEY_B64:}
+    key-id: ${LLM_SECRET_KEY_ID:v1}
+  sso:
+    datasource:
+      url: ${SSO_READER_DB_URL:jdbc:mysql://127.0.0.1:3306/sso_core?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+      username: ${SSO_READER_DB_USERNAME:reboot_sso_reader}
+      password: ${SSO_READER_DB_PASSWORD:}
+  http:
+    connect-timeout-ms: 5000
+    first-token-timeout-ms: 20000
+    max-total-timeout-ms: 300000
+    max-retries: 2
+    allow-private-network: false
+  chat:
+    # admin：对话与模型目录仅管理员可用；authenticated：所有登录用户
+    access: admin
+    max-messages: 50
+    max-prompt-chars: 100000
+    rate-limit-per-minute: 20
+  log:
+    prompt-summary: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    root: INFO
+    org.springframework.security: INFO

@@ -1,0 +1,14 @@
+#!/bin/sh
+. "$(dirname "$0")/_/husky.sh"
+
+# 约定式提交强校验：仅在根目录已 npm install（含 commitlint）时启用；
+# 未安装时降级为提示，不阻塞提交（避免首次克隆即被拦截）。
+ROOT_DIR="$(git rev-parse --show-toplevel)"
+COMMITLINT="$ROOT_DIR/node_modules/.bin/commitlint"
+
+if [ -f "$COMMITLINT" ]; then
+  npx --no-install commitlint --edit "$1"
+else
+  echo "[husky] commitlint 未安装，已跳过提交信息校验。"
+  echo "[husky] 启用方式：在仓库根目录执行 npm install（见 docs/git/conventional-commits.md）。"
+fi

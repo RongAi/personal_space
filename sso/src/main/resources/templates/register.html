@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>重启计划 · 注册</title>
+  <link rel="stylesheet" th:href="@{/assets/auth.css}" />
+</head>
+<body>
+<div class="screen">
+  <div class="orb o1" aria-hidden="true"></div>
+  <div class="orb o2" aria-hidden="true"></div>
+  <div class="orb o3" aria-hidden="true"></div>
+
+  <svg class="scene" viewBox="0 0 1440 420" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="mBack" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#16303c"/><stop offset="1" stop-color="#0c1c24"/>
+      </linearGradient>
+      <linearGradient id="mFront" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#0e2029"/><stop offset="1" stop-color="#081218"/>
+      </linearGradient>
+    </defs>
+    <path d="M0,420 L0,300 Q180,190 340,270 Q470,330 560,300 Q760,225 900,300 Q1080,380 1200,330 Q1330,285 1440,330 L1440,420 Z" fill="url(#mBack)" opacity=".8"/>
+    <path d="M0,420 L0,360 Q220,265 430,340 Q600,400 760,355 Q980,295 1140,360 Q1300,420 1440,380 L1440,420 Z" fill="url(#mFront)"/>
+    <circle cx="500" cy="330" r="5" fill="#f2a03d" opacity=".9"/>
+    <circle cx="500" cy="330" r="11" fill="none" stroke="#f2a03d" opacity=".35"/>
+  </svg>
+  <div class="sun" aria-hidden="true"></div>
+
+  <section class="brand-side" aria-label="重启计划">
+    <div class="brand">
+      <div class="brand-mark">启</div>
+      <div>
+        <h1>重启计划</h1>
+        <div class="en">RESTART PLAN · PERSONAL GROWTH</div>
+      </div>
+    </div>
+    <div class="slogan">
+      <h2>把低谷，<br />变成<span class="hl">起跑线</span>。</h2>
+      <p class="sub">
+        以你填写的<b>「我的现状」</b>为起点，把长期目标拆解成<b>今天就能开始的小行动</b>。
+        记录执行，按周复盘，让每一次调整都有依据。
+      </p>
+      <div class="creed">
+        <span><i>01</i> 记录事实，而非评判自己</span>
+        <span><i>02</i> 从一个小行动开始</span>
+        <span><i>03</i> 按周复盘，持续调整</span>
+      </div>
+    </div>
+    <div class="brand-foot">RESTART PLAN © 2026 · PERSONAL SPACE</div>
+  </section>
+
+  <main class="login-side">
+    <section class="login-card" aria-labelledby="register-title">
+      <h3 id="register-title">创建账号</h3>
+      <p class="lc-sub">注册你的重启计划账号，完成后返回登录。</p>
+
+      <div class="alert alert-error" role="alert" th:if="${error}" th:text="${error}">注册失败</div>
+
+      <form method="post" th:action="@{/register}" autocomplete="off">
+        <div class="field">
+          <label class="sr-only" for="loginId">登录账号</label>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+          <input type="text" id="loginId" name="loginId" placeholder="登录账号"
+                 autocomplete="username" minlength="3" maxlength="32"
+                 pattern="[A-Za-z][A-Za-z0-9._-]{2,31}" required autofocus th:value="${loginId}" />
+        </div>
+        <div class="field">
+          <label class="sr-only" for="displayName">显示名称</label>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><path d="M8 9h8M8 13h5"/></svg>
+          <input type="text" id="displayName" name="displayName" placeholder="显示名称"
+                 autocomplete="nickname" maxlength="32" required th:value="${displayName}" />
+        </div>
+        <div class="field">
+          <label class="sr-only" for="password">密码</label>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <input type="password" id="password" name="password" placeholder="密码"
+                 autocomplete="new-password" minlength="8" maxlength="64" required />
+        </div>
+        <div class="field">
+          <label class="sr-only" for="confirmPassword">确认密码</label>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M8 15h8"/></svg>
+          <input type="password" id="confirmPassword" name="confirmPassword" placeholder="确认密码"
+                 autocomplete="new-password" minlength="8" maxlength="64" required />
+        </div>
+        <p class="rules">账号以字母开头，仅含字母、数字、点、下划线和连字符。密码须为 8–64 个字符，包含字母和数字，UTF-8 编码不超过 72 字节。</p>
+        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}" th:if="${_csrf != null}" />
+        <button type="submit" class="primary-button">注 册</button>
+      </form>
+
+      <div class="reg-line">已有账号？<a th:href="@{/login}">返回登录 →</a></div>
+      <div class="safe-line">
+        <span>注册后不自动登录</span><span>密码使用 BCrypt 哈希</span>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

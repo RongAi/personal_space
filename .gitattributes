@@ -1,0 +1,35 @@
+# ===== 行尾归一化与语言统计 =====
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+*.java text diff=java
+*.kt text diff=kotlin
+*.js text eol=lf
+*.ts text eol=lf
+*.vue text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.sql text eol=lf
+
+# 二进制
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.svg binary
+*.jar binary
+*.class binary
+*.woff binary
+*.woff2 binary
+
+# 统计归类（不影响构建）
+docs/** linguist-documentation
+sql/** linguist-language=SQL
+contracts/** linguist-language=YAML

@@ -1,0 +1,86 @@
+# Personal Space 本地一键编排（docker-compose）
+# 用途：本地联调启动 MySQL 8 / Redis 7 / sso / server-gateway / server-core / web。
+# 注意：Java 服务镜像需先在各模块 mvn package 构建 jar；web 镜像需先 npm run build。
+#       生产部署以 Kubernetes 为准（交付方案 §11），本文件仅用于开发联调。
+version: "3.9"
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ps-mysql
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: root   # 仅本地！生产走 Vault，不入仓
+      TZ: UTC
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./sql/000_create_databases.sql:/docker-entrypoint-initdb.d/000.sql:ro
+      - ./sql/core/V1__schema.sql:/docker-entrypoint-initdb.d/010.sql:ro
+      - ./sql/audit/V1__schema.sql:/docker-entrypoint-initdb.d/011.sql:ro
+      - ./sql/core/V2__seed_demo.sql:/docker-entrypoint-initdb.d/020.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: ps-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  sso:
+    build: ./sso
+    container_name: ps-sso
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/sso_core?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+    ports:
+      - "9000:9000"
+
+  server-gateway:
+    build: ./server/server-gateway
+    container_name: ps-gateway
+    depends_on: [sso]
+    ports:
+      - "8080:8080"
+
+  server-core:
+    build: ./server/server-core
+    container_name: ps-core
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      sso: { condition: service_started }
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/sso_core?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: root
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://sso:9000/oauth2/jwks
+    ports:
+      - "8081:8081"
+
+  web:
+    build: ./web
+    container_name: ps-web
+    depends_on: [server-gateway]
+    ports:
+      - "5173:80"
+
+volumes:
+  mysql-data:

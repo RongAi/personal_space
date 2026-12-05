@@ -1,0 +1,34 @@
+name: sync-apifox
+
+# 契约先行：当 contracts/openapi.yaml（SSOT）变更并合并到 main 时，
+# 自动推送到 Apifox 项目，保持 spec ↔ Apifox 一致。
+# 凭据：在仓库 Secrets 配置 APIFOX_ACCESS_TOKEN 与 APIFOX_PROJECT_ID。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'contracts/openapi.yaml'
+      - '.github/workflows/sync-apifox.yml'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Apifox CLI
+        run: npm install -g apifox-cli@latest
+
+      - name: 推送 OpenAPI 契约到 Apifox
+        env:
+          APIFOX_ACCESS_TOKEN: ${{ secrets.APIFOX_ACCESS_TOKEN }}
+          APIFOX_PROJECT_ID: ${{ secrets.APIFOX_PROJECT_ID }}
+          APIFOX_EXTRA_ARGS: ${{ vars.APIFOX_EXTRA_ARGS }}
+        run: bash scripts/sync-apifox.sh
